@@ -1,8 +1,11 @@
 use std::marker::PhantomData;
 
+use crate::matmul::components::batch::shared::gmm_execute;
+use crate::matmul::components::MatmulProblem;
 use crate::matmul::components::{
     batch, config::MatmulConfig, global, Ident, MatmulKernel, MatmulLaunch, StageDim,
 };
+use crate::matmul::kernels::matmul::AdvancedConfig;
 use cubecl_core as cubecl;
 use cubecl_core::prelude::*;
 
@@ -10,34 +13,15 @@ use super::Config as _;
 
 /// Performs matrix multiplication at the batch level,
 /// with one cube assigned to each underlying global matmul
-pub struct Matmul<
-    EG: Numeric,
-    ES: Numeric,
-    GMM: global::Matmul<
-        EG,
-        ES,
-        global::tensor_view::LhsLoader<EG, ES>,
-        global::tensor_view::RhsLoader<EG, ES>,
-        global::tensor_view::Unloader<EG>,
-    >,
-> {
+pub struct Matmul<EG: Numeric, ES: Numeric, GMM: global::Matmul<EG, ES>> {
     _eg: PhantomData<EG>,
     _es: PhantomData<ES>,
     _gmm: PhantomData<GMM>,
 }
 
 #[cube]
-impl<
-        EG: Numeric,
-        ES: Numeric,
-        GMM: global::Matmul<
-            EG,
-            ES,
-            global::tensor_view::LhsLoader<EG, ES>,
-            global::tensor_view::RhsLoader<EG, ES>,
-            global::tensor_view::Unloader<EG>,
-        >,
-    > batch::Matmul<EG> for Matmul<EG, ES, GMM>
+impl<EG: Numeric, ES: Numeric, GMM: global::Matmul<EG, ES>> batch::Matmul<EG>
+    for Matmul<EG, ES, GMM>
 {
     fn execute(
         lhs: &Tensor<Line<EG>>,
@@ -51,58 +35,54 @@ impl<
         let nth_batch = CUBE_POS_Z;
         let k_range = (0, lhs.shape(lhs.rank() - 1));
 
-        GMM::execute(
-            global::tensor_view::LhsLoader::new::<<Self::Config as batch::Config>::GmmConfig>(
-                lhs,
-                x_offset,
-                k_range.0,
-                nth_batch,
-                config.to_gmm_config(),
-            ),
-            global::tensor_view::RhsLoader::new::<<Self::Config as batch::Config>::GmmConfig>(
-                rhs,
-                k_range.0,
-                y_offset,
-                nth_batch,
-                config.to_gmm_config(),
-            ),
-            global::tensor_view::Unloader::new(out, x_offset, y_offset, nth_batch),
+        gmm_execute::<EG, ES, GMM>(
+            lhs,
+            rhs,
+            out,
+            x_offset,
+            y_offset,
+            nth_batch,
             k_range,
             config.to_gmm_config(),
         );
     }
 }
 
-impl<
-        EG: Numeric,
-        ES: Numeric,
-        GMM: global::Matmul<
-            EG,
-            ES,
-            global::tensor_view::LhsLoader<EG, ES>,
-            global::tensor_view::RhsLoader<EG, ES>,
-            global::tensor_view::Unloader<EG>,
-        >,
-    > MatmulKernel<EG, EG> for Matmul<EG, ES, GMM>
+impl<EG: Numeric, ES: Numeric, GMM: global::Matmul<EG, ES>> MatmulKernel<EG, EG>
+    for Matmul<EG, ES, GMM>
 {
     type Config = Config<GMM::Config>;
 
     fn check_config(config: Self::Config) {
         GMM::check_config(config.to_gmm_config())
     }
+
+    fn check_availability<R: Runtime>(
+        client: &ComputeClient<R::Server, R::Channel>,
+    ) -> Result<(), &str> {
+        GMM::check_availability::<R>(client)
+    }
+
+    fn make_config(
+        problem: &MatmulProblem,
+        cube_dim: &CubeDim,
+        cube_count: &CubeCount,
+        advanced_config: &AdvancedConfig,
+    ) -> Self::Config {
+        let gmm_config = GMM::make_config(problem, cube_dim, cube_count, advanced_config);
+        let (cube_count_x, cube_count_y, cube_count_z) =
+            if let CubeCount::Static(x, y, z) = cube_count {
+                (x, y, z)
+            } else {
+                panic!("Dynamic cube count unsupported")
+            };
+
+        Config::new(gmm_config, *cube_count_x, *cube_count_y, *cube_count_z)
+    }
 }
 
-impl<
-        EG: Numeric,
-        ES: Numeric,
-        GMM: global::Matmul<
-            EG,
-            ES,
-            global::tensor_view::LhsLoader<EG, ES>,
-            global::tensor_view::RhsLoader<EG, ES>,
-            global::tensor_view::Unloader<EG>,
-        >,
-    > MatmulLaunch<EG, EG> for Matmul<EG, ES, GMM>
+impl<EG: Numeric, ES: Numeric, GMM: global::Matmul<EG, ES>> MatmulLaunch<EG, EG>
+    for Matmul<EG, ES, GMM>
 {
     unsafe fn launch_unchecked<R: Runtime>(
         client: &ComputeClient<<R as Runtime>::Server, <R as Runtime>::Channel>,
@@ -114,20 +94,10 @@ impl<
         config: Self::Config,
     ) {
         Self::check_config(config);
-        launch::launch_unchecked::<EG, Self, R>(
+        super::launch::launch_unchecked::<EG, Self, R>(
             client, cube_count, cube_dim, lhs, rhs, out, config,
         );
     }
-}
-
-#[cube(launch_unchecked)]
-fn launch<EG: Numeric, BMM: batch::Matmul<EG>>(
-    lhs: &Tensor<Line<EG>>,
-    rhs: &Tensor<Line<EG>>,
-    out: &mut Tensor<Line<EG>>,
-    #[comptime] config: BMM::Config,
-) {
-    BMM::execute(lhs, rhs, out, config);
 }
 
 #[derive(CubeType, Copy, Clone, Debug, Hash, PartialEq, Eq)]
