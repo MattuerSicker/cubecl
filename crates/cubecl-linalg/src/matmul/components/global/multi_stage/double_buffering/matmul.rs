@@ -1,18 +1,19 @@
 use super::SyncLhsBufferLoader;
 use super::SyncRhsBufferLoader;
+use crate::matmul::components::global::multi_stage::double_buffering::BufferId;
+use crate::matmul::components::global::multi_stage::{
+    BufferLoader, SyncBufferLoader, SyncBufferLoadingStrategy,
+};
+use crate::matmul::components::global::output_loader::Unloader;
+use crate::matmul::components::global::{self, CommonGlobalConfig};
+use crate::matmul::components::global::{GlobalConfig, ZeroAccumulatorLoader};
+use crate::matmul::components::stage::single_buffer::{LhsBufferReader, RhsBufferReader};
 use crate::matmul::components::{
     Ident, InvalidConfigError, MatmulConfigFactory, MatmulPrecision, MatmulProblem, stage,
 };
 use crate::matmul::components::{
-    global::{
-        self, CommonGlobalConfig, GlobalConfig, GlobalMatmulFamily, IndexedQuantization,
-        ZeroAccumulatorLoader,
-        multi_stage::{BufferLoader, SyncBufferLoader, SyncBufferLoadingStrategy},
-        output_loader::Unloader,
-    },
-    stage::single_buffer::{
-        LhsBufferReader, LhsBufferReaderFamily, RhsBufferReader, RhsBufferReaderFamily,
-    },
+    global::{GlobalMatmulFamily, IndexedQuantization},
+    stage::single_buffer::{LhsBufferReaderFamily, RhsBufferReaderFamily},
 };
 use crate::matmul::kernels::MatmulAvailabilityError;
 use cubecl_core as cubecl;
@@ -113,20 +114,6 @@ pub struct DoubleBufferingMatmul<
     _stage_matmul: PhantomData<SMM>,
     _lhs_loading: PhantomData<LL>,
     _rhs_loading: PhantomData<RL>,
-}
-
-pub enum BufferId {
-    A,
-    B,
-}
-
-impl BufferId {
-    pub fn to_u32(&self) -> u32 {
-        match self {
-            BufferId::A => 0,
-            BufferId::B => 1,
-        }
-    }
 }
 
 #[cube]
