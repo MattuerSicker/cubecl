@@ -13,11 +13,12 @@ use crate::matmul::kernels::matmul::Algorithm;
 use crate::matmul::tests::test_utils::Sample;
 use crate::matmul::tests::test_utils::TestPrecision;
 
-struct TensorRawParts<N: Numeric + CubeElement> {
-    handle: server::Handle,
-    shape: Vec<usize>,
-    strides: Vec<usize>,
-    original_data: Option<Vec<N>>,
+#[derive(Debug)]
+pub(crate) struct TensorRawParts<N: Numeric + CubeElement> {
+    pub handle: server::Handle,
+    pub shape: Vec<usize>,
+    pub strides: Vec<usize>,
+    pub original_data: Option<Vec<N>>,
 }
 
 /// Test the correctness of the specified Matmul on the given device,
@@ -218,7 +219,7 @@ fn tensor_raw_parts<P: TestPrecision, R: Runtime>(
     }
 }
 
-fn transpose<E: Copy>(array: &[E], batches: usize, rows: usize, cols: usize) -> Vec<E> {
+pub(crate) fn transpose<E: Copy>(array: &[E], batches: usize, rows: usize, cols: usize) -> Vec<E> {
     let mut result = vec![array[0]; array.len()];
     for b in 0..batches {
         for i in 0..rows {
@@ -231,7 +232,7 @@ fn transpose<E: Copy>(array: &[E], batches: usize, rows: usize, cols: usize) -> 
 }
 
 /// Returns the total number of elements for the identified tensor, inferred by the problem definition
-fn tensor_size(problem: &MatmulProblem, ident: Ident) -> usize {
+pub(crate) fn tensor_size(problem: &MatmulProblem, ident: Ident) -> usize {
     match ident {
         Ident::Lhs => problem.num_batches() * problem.m * problem.k,
         Ident::Rhs => problem.num_batches() * problem.k * problem.n,
@@ -240,7 +241,7 @@ fn tensor_size(problem: &MatmulProblem, ident: Ident) -> usize {
 }
 
 /// Returns the shape of the identified tensor, inferred by the problem definition
-fn shape(problem: &MatmulProblem, ident: Ident) -> Vec<usize> {
+pub(crate) fn shape(problem: &MatmulProblem, ident: Ident) -> Vec<usize> {
     match ident {
         Ident::Lhs => problem
             .batches
