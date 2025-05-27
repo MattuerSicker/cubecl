@@ -7,15 +7,18 @@ use crate::matmul::components::{
     batch::{self, CubeCountDispatch, CubeDispatch},
     global::{
         self,
-        load::{SyncFullLoadingStrategy, sync_full_cyclic_checked},
+        load::{SyncFullLoadingStrategy, sync_full_cyclic},
     },
-    stage::{self, ColMajorTilingOrder, FullReaderFamily, RowMajorTilingOrder},
+    stage::{
+        self, AccumulatorCount, ColMajorTilingOrder, FullReaderFamily, RowMajorTilingOrder,
+        StageBuffering,
+    },
     tile,
 };
 
 pub struct SimpleUnitAlgorithm<
-    LL = sync_full_cyclic_checked::LoadingStrategy<ColMajorTilingOrder>,
-    RL = sync_full_cyclic_checked::LoadingStrategy<RowMajorTilingOrder>,
+    LL = sync_full_cyclic::LoadingStrategy<ColMajorTilingOrder>,
+    RL = sync_full_cyclic::LoadingStrategy<RowMajorTilingOrder>,
     Dispatch = batch::TransposedDispatch,
 > {
     pub _ll: PhantomData<LL>,
@@ -70,10 +73,12 @@ where
     }
 
     fn cube_dim(selection: &Self::MatmulSelection) -> CubeDim {
-        let num_tile_matmuls = selection.tile_count.m * selection.tile_count.n;
-        let plane_dim = selection.plane_dim;
-        let num_planes = num_tile_matmuls.div_ceil(plane_dim);
-        CubeDim::new(plane_dim, num_planes, 1)
+        let num_acc = selection.tile_count.m * selection.tile_count.n;
+        let acc_per_unit = selection.accumulator_count.num_tiles();
+        let num_units_needed = num_acc.div_ceil(acc_per_unit);
+        let num_planes = num_units_needed.div_ceil(selection.plane_dim);
+
+        CubeDim::new(selection.plane_dim, num_planes, 1)
     }
 
     fn cube_count(selection: &Self::MatmulSelection, problem: &MatmulProblem) -> CubeCount {
@@ -93,5 +98,13 @@ where
         _elem_acc: Elem,
     ) -> Self::MatmulSelection {
         unit_matmul_selection(problem, plane_dim)
+    }
+
+    fn accumulator_count(selection: &Self::MatmulSelection) -> AccumulatorCount {
+        selection.accumulator_count
+    }
+
+    fn stage_buffering_strategy() -> StageBuffering {
+        StageBuffering::Single
     }
 }
